@@ -1,11 +1,11 @@
 import { test, expect } from 'claude-code/testing'
 
 import type { Pet } from '../types'
-import { cellsOf, doing, labels, merge, meter, newcomer, pose, usageOf, shown, step, tick, toBlocks, zzz } from './register'
+import { cellsOf, doing, labels, merge, meter, newcomer, pose, usageOf, shown, step, tick, toBlocks, worldWidth, zzz } from './register'
 
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 40, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 40, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
 const PET: Pet = { x: 0, dir: 1, act: 'run', left: 99, frame: 1, say: '', sayLeft: 0, idle: 0, busy: false, color: '#d77757', name: 'Claude', style: 0, hat: -1 }
 
@@ -161,5 +161,20 @@ test('the meter shows context and 5-hour use, leaving out what has no reading', 
   await $.session.measure({ context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [{ kind: 'five_hour', percentUsed: 17.4 }], changed: ['context', 'rateLimits'] })
   const ui = await $.ui.mount({ plugin: 'nekoclaude', surface: 'terminal', ...BAND })
   expect(await ui.find({ type: 'Text', text: /ctx: 42% session: 17%/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a Remote Control viewer that went away stops squeezing the world', async () => {
+  const phone = { width: 30, at: 0 }
+  const desk = { width: 80, at: 100 }
+  expect(worldWidth({ phone, desk }, 40)).toBe(30) // both drawing: the narrowest
+  expect(worldWidth({ phone, desk }, 100)).toBe(80) // the phone has not drawn in 10s
+  expect(worldWidth({ phone }, 1000)).toBe(30) // nobody drawing lately: the last one seen
+  expect(worldWidth({}, 0)).toBe(60)
+})
+
+test('the band draws for a phone viewer', async $ => {
+  const ui = await $.ui.mount({ plugin: 'nekoclaude', surface: 'mobile', ...BAND })
+  expect(String((await ui.find({ type: 'Svg' }))?.props.source)).toContain('ctx:')
   await ui.unmount()
 })

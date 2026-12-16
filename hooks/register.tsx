@@ -247,9 +247,18 @@ export function tick(all: Clawds, width: number, n = 1): Clawds {
   )
 }
 
-// The band's width on each surface drawing it; the ticker walks the Clawds in the narrowest.
-const widths: Record<string, number> = {}
-const worldWidth = () => (Object.keys(widths).length ? Math.min(...Object.values(widths)) : 60)
+// The band's width on each surface drawing it, and the tick it last drew; the ticker
+// walks the Clawds in the narrowest drawn lately, so a Remote Control viewer that
+// went away (a phone, a browser tab) stops squeezing the rest.
+const FRESH_TICKS = ticks(5000)
+const widths: Record<string, { width: number; at: number }> = {}
+export const worldWidth = (all: Record<string, { width: number; at: number }>, now: number) => {
+  const seen = Object.values(all)
+  const fresh = seen.filter(w => now - w.at <= FRESH_TICKS)
+  const live = fresh.length ? fresh : seen.sort((a, b) => b.at - a.at).slice(0, 1)
+  return live.length ? Math.min(...live.map(w => w.width)) : 60
+}
+let ticked = 0
 
 // Ticks since the band last drew: a session nobody is looking at ticks once a
 // second (ten ticks' worth at a time) instead of ten times.
@@ -261,7 +270,8 @@ function loop($: EngineInterface) {
   const isWatched = quiet <= 30
   $.clock.after(isWatched ? TICK_MS : 1000, () => {
     quiet += 1
-    void update($, clawds, all => tick(all, worldWidth(), isWatched ? 1 : 10))
+    ticked += isWatched ? 1 : 10
+    void update($, clawds, all => tick(all, worldWidth(widths, ticked), isWatched ? 1 : 10))
     if ((sinceUsage += isWatched ? 1 : 10) >= ticks(5000)) {
       sinceUsage = 0
       void $.session.usage().then(now => update($, usage, was => merge(was, usageOf(now, isCloud))))
@@ -369,6 +379,16 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // ponytail: a probe for Remote Control viewers that show no band; drop once it says why.
+  on('session.attach', async ($, e, next) => {
+    $.ui.toast(`nekoclaude: ${e.clientId} attached (${e.surface}, ${e.viewport?.columns ?? '?'} cols)`)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('session.detach', async ($, e, next) => {
+    $.ui.toast(`nekoclaude: ${e.clientId} left`)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // Typing wakes Clawd and keeps him up; writes at most about once a second.
   on('prompt.edit', async ($, e, next) => {
     const p = (await read($, clawds))[MAIN]
@@ -423,12 +443,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     quiet = 0
-    const width = Math.max(9, Math.min(e.props.bodyColumns, 80))
-    widths[e.surface] = width
+    // A remote viewer may not say how wide it is yet: a missing width must not poison every Clawd's x.
+    const body = Number.isFinite(e.props.bodyColumns) ? e.props.bodyColumns : 40
+    const width = Math.max(9, Math.min(body, 80))
+    widths[e.surface] = { width, at: ticked }
     const all = await read($, clawds)
     const drawn = shown(all, width)
     const hidden = Object.keys(all).length - drawn.size
-    const cols = Math.max(width, e.props.bodyColumns) // the meter sits at the box's real right edge
+    const cols = Math.max(width, body) // the meter sits at the box's real right edge
     // The ticker places Clawds for the narrowest surface; this one may draw more.
     const spots = placed(Object.entries(all).filter(([id]) => drawn.has(id)), width - 9)
     // subagents first so the main Clawd's labels go first
@@ -510,5 +532,5 @@ export const register: Register = on => {
     const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 2} 20" width="${cols * 8}" height="80" shape-rendering="crispEdges">${bodies.join('')}${texts.join('')}</svg>`
     const alt = crowd.map(c => `${c.p.name} is ${c.p.act === 'walk' ? 'wandering' : c.p.act === 'sleep' ? 'asleep' : c.p.act}`).join(', ')
     return <Svg source={source} alt={hidden > 0 ? `${alt}, and ${hidden} more` : alt} />
-  })
+  }).catch(($, e, next) => next(e)) // a band that fails on one viewer draws nothing there, not an error
 }
