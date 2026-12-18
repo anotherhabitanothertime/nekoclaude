@@ -259,6 +259,8 @@ export const worldWidth = (all: Record<string, { width: number; at: number }>, n
   return live.length ? Math.min(...live.map(w => w.width)) : 60
 }
 let ticked = 0
+// ponytail: probe, shown in the band; the last viewer to come or go.
+let seen = 'no viewer yet'
 
 // Ticks since the band last drew: a session nobody is looking at ticks once a
 // second (ten ticks' worth at a time) instead of ten times.
@@ -381,11 +383,13 @@ export const register: Register = on => {
 
   // ponytail: a probe for Remote Control viewers that show no band; drop once it says why.
   on('session.attach', async ($, e, next) => {
-    $.ui.toast(`nekoclaude: ${e.clientId} attached (${e.surface}, ${e.viewport?.columns ?? '?'} cols)`)
+    seen = `${e.clientId} on ${e.surface}, ${e.viewport?.columns ?? '?'} cols`
+    $.ui.toast(`nekoclaude: ${seen}`)
     return next(e)
   }).catch(($, e, next) => next(e))
   on('session.detach', async ($, e, next) => {
-    $.ui.toast(`nekoclaude: ${e.clientId} left`)
+    seen = `${e.clientId} left`
+    $.ui.toast(`nekoclaude: ${seen}`)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -474,7 +478,7 @@ export const register: Register = on => {
     const written: (Label & { color: string; end?: boolean })[] = []
     // Top right, dim: the "+N" of Clawds not drawn, then the usage meter left of it.
     let right = cols
-    for (const text of [hidden > 0 ? `+${hidden}` : '', meter(await read($, usage))]) {
+    for (const text of [hidden > 0 ? `+${hidden}` : '', meter(await read($, usage)), `[${seen} | drawn: ${Object.keys(widths).join(',')}]`]) {
       const col = right - text.length - (right < cols ? 1 : 0)
       if (!text || col < 0) continue
       ;[...text].forEach((ch, i) => (grid[0]![col + i] = { ch, kind: 'tag', color: '#8a8a8a' }))
